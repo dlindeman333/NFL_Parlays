@@ -2033,6 +2033,11 @@ const dec=p=>Math.max(1.06,1/(p*1.045));
 const am=d=>d>=2?"+"+Math.round((d-1)*100):String(-Math.round(100/(d-1)));
 const sg=n=>(n>0?"+":"")+n;
 function legOf(L){
+ const value=modelLegOf(L);
+ const entered=oddsDecimal(L.manualOdds);
+ return entered===null?value:{...value,d:entered};
+}
+function modelLegOf(L){
  if(L.custom){
   const odds=String(L.o||'').trim();const n=Number(odds);
   const d=Number.isFinite(n)&&n!==0?(n>0?1+n/100:1+100/Math.abs(n)):1;
@@ -2182,7 +2187,7 @@ function draw(){
   renderPreviousGames();paintGameHitRates();
   // slip
   const st=Math.max(0,+$("stake").value||0);let D=1,P=1;
-  const li=legs.map((L,i)=>{const x=legOf(L);D*=x.d;P*=x.p;return`<div class="leg"><div><b>${esc(x.txt)}</b><div class="mu">${x.g.a} @ ${x.g.h} · ${am(x.d)}</div></div><button class="x" aria-label="Clear this leg" title="Clear this leg" onclick="legs.splice(${i},1);draw()">✕</button></div>`}).join("");
+  const li=legs.map((L,i)=>{const x=legOf(L);D*=x.d;P*=x.p;return`<div class="leg"><div><b>${esc(x.txt)}</b><div class="mu">${x.g.a} @ ${x.g.h} · ${L.manualOdds??am(x.d)}${L.manualOdds!=null?' · manual':''}</div><button type="button" class="btn alt" onclick="openLegOddsEditor(${i})">Edit odds</button></div><button class="x" aria-label="Clear this leg" title="Clear this leg" onclick="legs.splice(${i},1);draw()">✕</button></div>`}).join("");
   const combinedStatus=$('combinedOddsStatus');if(combinedStatus)combinedStatus.textContent=legs.length?'Current parlay ('+legs.length+' legs): estimated combined odds '+am(D)+' ('+D.toFixed(3)+'x) · '+(oddsFrom===''&&oddsThrough===''?'no target range':combinedOddsInRange(D)?'within combined target':'outside combined target')+'.':'Build a slip to compare its combined odds with the target.';
   const manualDefense=legs.some(leg=>/^deftd[ah]$/.test(leg.mkt));
   $("slip").innerHTML=legs.length?li+(manualDefense?'<div class="mu" style="margin-top:8px">Defense TD uses entered odds. Model win chance is unavailable.</div>':`<div class="mu" style="margin-top:8px">Win chance (est.): ${f1(P*100)}%${mode==="same"?" · legs correlated, treat as rough":""}</div>`):`<span class="mu">Your slip is empty.</span>`;
@@ -2942,7 +2947,7 @@ $("save").onclick=()=>{
  legNotice.hidden=!differentLegCount;
  if(differentLegCount)legNotice.textContent=`Info: ${legs.length} selected vs ${N}-leg suggestions filter. You can save this parlay without changing the filter.`;
  const st=Math.max(0,+$("stake").value||0);let D=1;
- const L=legs.map(l=>{const x=legOf(l);D*=x.d;return{t:x.txt,m:x.g.a+" @ "+x.g.h,o:am(x.d)}});
+ const L=legs.map(l=>{const x=legOf(l);D*=x.d;return{t:x.txt,m:x.g.a+" @ "+x.g.h,o:l.manualOdds??am(x.d),...(l.manualOdds!=null?{manualOdds:l.manualOdds}:{})}});
  const proposedName=prompt(editId!=null?'Save changes to this parlay. Name:':'Optional parlay name (up to 80 characters). Leave blank for Untitled Parlay:',editId!=null?saved[editIndex].name||'':'');
  if(proposedName===null)return;
  const parlayName=proposedName.trim().slice(0,80);
@@ -2977,6 +2982,59 @@ function phase3DeleteReport(id,message){
 }
 
 function savedById(id){return saved.find(x=>String(x.id)===String(id))}
+function openLegOddsEditor(index,id){
+ const parlay=id==null?null:savedById(id);
+ const leg=(id==null?legs:parlay?.legs)?.[index];
+ if(!leg)return;
+ const draftId=activeSlip;
+ const original=parlay?JSON.stringify(parlay):null;
+ let dialog=$('legOddsEditor');
+ if(!dialog){
+  dialog=document.createElement('dialog');
+  dialog.id='legOddsEditor';
+  dialog.setAttribute('aria-labelledby','legOddsTitle');
+  dialog.style.cssText='width:min(420px,90vw);box-sizing:border-box;background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:12px';
+  dialog.innerHTML='<form><h2 id="legOddsTitle">Edit leg odds</h2><p id="legOddsSelection"></p><label for="legOddsInput">American odds</label> <input id="legOddsInput" type="text" maxlength="12" required placeholder="-110 or +150"><p id="legOddsStatus" role="status"></p><p><a href="https://sportsbook.draftkings.com/" target="_blank" rel="noopener noreferrer">DraftKings</a> · <a href="https://sportsbook.fanduel.com/" target="_blank" rel="noopener noreferrer">FanDuel</a></p><div class="row"><button class="btn" type="submit">Save odds</button><button class="btn alt" type="button" id="legOddsCancel">Cancel</button></div></form>';
+  document.body.append(dialog);
+  $('legOddsCancel').onclick=()=>dialog.close();
+ }
+ const value=parlay?null:legOf(leg);
+ $('legOddsSelection').textContent=parlay?leg.t:value.txt;
+ const input=$('legOddsInput');
+ const oldOdds=parlay?leg.o:leg.manualOdds??am(value.d);
+ input.value=oddsDecimal(oldOdds)===null?'':String(oldOdds);
+ const status=$('legOddsStatus');status.textContent='';
+ dialog.querySelector('form').onsubmit=event=>{
+  event.preventDefault();
+  const raw=input.value.trim().replace(/^−/,'-');
+  const price=oddsDecimal(raw);
+  if(!/^[+-]?[0-9]+$/.test(raw)||price===null||!Number.isSafeInteger(Number(raw))){
+   status.textContent='Enter whole American odds of -100 or lower, or +100 or higher.';return;
+  }
+  const odds=Number(raw)>0?'+'+Number(raw):String(Number(raw));
+  if(parlay){
+   const pos=saved.indexOf(parlay);
+   if(pos<0||JSON.stringify(parlay)!==original){status.textContent='This parlay changed. Reopen the editor to try again.';return;}
+   const prices=parlay.legs.map((item,i)=>i===index?price:oddsDecimal(item.o));
+   const total=prices.reduce((acc,p)=>acc*p,1);
+   if(prices.some(p=>p===null)||!Number.isFinite(total)){
+    status.textContent='Another leg has invalid odds. Correct its odds before recalculating this parlay.';return;
+   }
+   const updated={...parlay,dec:total,legs:parlay.legs.map((item,i)=>i===index?{...item,o:odds,manualOdds:odds}:item)};
+   if(parlay.draftLegs?.length===parlay.legs.length){
+    updated.draftLegs=parlay.draftLegs.map((item,i)=>i===index?{...item,manualOdds:odds}:item);
+   }
+   saved[pos]=updated;
+   if(!persist()){saved[pos]=parlay;status.textContent='Device storage could not save the new odds.';return;}
+   renderSaved();$('savedActionStatus').textContent='Leg odds updated. Combined odds and potential payout recalculated.';
+  }else{
+   if(activeSlip!==draftId||legs[index]!==leg){status.textContent='The draft changed. Reopen the editor to try again.';return;}
+   legs[index]={...leg,manualOdds:odds};draw();
+  }
+  dialog.close();
+ };
+ dialog.showModal();
+}
 function editSavedParlay(id){
  const key=String(id);
  if(editingSavedParlays.has(key))editingSavedParlays.delete(key);
@@ -3031,7 +3089,8 @@ $('saved').addEventListener('click',event=>{
  const button=event.target.closest('button[data-saved-action]');
  if(!button)return;
  const action=button.dataset.savedAction,id=button.dataset.savedId;
- if(action==='remove-leg')removeSavedSelection(id,Number(button.dataset.legIndex));
+ if(action==='edit-odds')openLegOddsEditor(Number(button.dataset.legIndex),id);
+ else if(action==='remove-leg')removeSavedSelection(id,Number(button.dataset.legIndex));
  else if(action==='delete-parlay'){
    if(button.disabled)return;
    button.disabled=true;
@@ -3097,7 +3156,7 @@ function renderSaved(){const t=stats();
  for(const [id,val] of [['headerParlayWon',t.w],['headerParlayLost',t.l],['headerParlayOpen',t.open]]){const el=document.getElementById(id);if(el)el.textContent=String(val);}
  $("sumry").innerHTML='<div class="my-parlays-metrics" aria-label="Parlay results"><div class="my-parlays-metric"><strong>'+t.w+'</strong><span>WON</span></div><div class="my-parlays-metric"><strong>'+t.l+'</strong><span>LOST</span></div><div class="my-parlays-metric"><strong>'+t.open+'</strong><span>OPEN</span></div></div>';
  const savedCard=s=>`<div class="card sv ${s.status}"><div class="gh"><b>${esc(s.name||"Untitled Parlay")} · Wk ${s.wk} · ${s.legs.length}-leg ${s.mode==="same"?"same-game":"multi"} · ${am(s.dec)}</b><span class="tag ${s.status}">${s.status.toUpperCase()}</span></div>
-${s.legs.map((l,i)=>`<div class="mu" style="display:flex;align-items:center;gap:8px;margin:5px 0"><span style="flex:1;min-width:0">• ${esc(l.t)} (${esc(l.m||"")}, ${esc(l.o||"")})</span>${editingSavedParlays.has(String(s.id))?`<button type="button" class="btn alt" style="padding:4px 8px;flex:none" title="Remove this selection" aria-label="Remove ${esc(l.t)}" data-saved-action="remove-leg" data-saved-id="${esc(s.id)}" data-leg-index="${i}">🗑️</button>`:""}</div>`).join("")}
+${s.legs.map((l,i)=>`<div class="mu" style="display:flex;align-items:center;gap:8px;margin:5px 0"><span style="flex:1;min-width:0">• ${esc(l.t)} (${esc(l.m||"")}, ${esc(l.o||"")})${l.manualOdds!=null?" · manual":""}</span><button type="button" class="btn alt" data-saved-action="edit-odds" data-saved-id="${esc(s.id)}" data-leg-index="${i}" aria-label="Edit odds for ${esc(l.t)}">Edit odds</button>${editingSavedParlays.has(String(s.id))?`<button type="button" class="btn alt" style="padding:4px 8px;flex:none" title="Remove this selection" aria-label="Remove ${esc(l.t)}" data-saved-action="remove-leg" data-saved-id="${esc(s.id)}" data-leg-index="${i}">🗑️</button>`:""}</div>`).join("")}
 <div class="row" style="margin-top:8px"><div class="seg" style="flex:none">${["open","won","lost"].map(k=>`<button class="${s.status===k?"on":""}" onclick="setS(${s.id},'status','${k}')">${k[0].toUpperCase()+k.slice(1)}</button>`).join("")}</div>
 ${s.status==="open"?`<span class="mu">Stake $${s.stake} · pays ${money(s.stake*s.dec)}</span>`:`${s.status==="won"?"Won":"Lost"} $<input type="number" min="0" step="0.01" value="${s.amt}" onchange="setS(${s.id},'amt',this.value)">`}
 <button class="btn alt" data-saved-action="edit-add" data-saved-id="${esc(s.id)}">Edit / add legs</button><button class="btn alt" data-saved-action="rename" data-saved-id="${esc(s.id)}">Rename</button><button class="btn alt" data-saved-action="edit" data-saved-id="${esc(s.id)}">${editingSavedParlays.has(String(s.id))?"Done deleting":"Delete selections"}</button><button class="btn alt" data-saved-action="delete-parlay" data-saved-id="${esc(s.id)}" aria-label="Delete saved parlay">Delete saved parlay…</button><button class="btn alt" data-saved-action="duplicate" data-saved-id="${esc(s.id)}">Duplicate Slip</button><button class="btn alt" onclick="copySaved(${s.id})">Copy slip</button><button class="btn alt" type="button" data-saved-action="share-notes" data-saved-id="${esc(s.id)}">Share / Save to Notes</button><span class="mu saved-parlay-share-status" role="status" aria-live="polite"></span></div>
