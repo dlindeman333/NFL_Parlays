@@ -450,13 +450,25 @@ with sync_playwright() as p:
         selector.select_option(current,force=True)
         assert not report.inner_text().strip()
         page.evaluate("""() => {
+          wk=Number(document.getElementById('suggestedParlayWeek').value);
+          games=Array.from({length:3},(_,i)=>({id:'future-compare-'+i,a:'BUF',h:'MIA',week:wk,
+           date:new Date(Date.now()+2*60*60*1000).toISOString()}));
+          mode='multi'; riskParlayLegs=3; riskParlayFrom=''; riskParlayThrough=''; riskParlayHideBelowBreakEven=false;
+          riskParlayControlsPending=()=>false;
+          filteredParlayCandidates=()=>games.map(g=>({g,key:g.id,gid:g.id,mkt:'ml',side:'h',
+           decimal:2,probability:.6,text:'MIA moneyline',matchup:'BUF @ MIA',source:'model'}));
+          document.getElementById('runFutureComparison').click();
+        }""")
+        future=results.locator('#futureComparisonResults')
+        assert 'Both options are recorded' in future.inner_text(),future.inner_text()
+        assert 'Hit-rate-first ranking' in future.inner_text()
+
+        page.evaluate("""() => {
           window.phase3RenderSuggestedParlayResults();
           document.dispatchEvent(new Event('phase3-account-verified'));
         }""")
         assert selector.input_value()==current
         assert page.evaluate("phase3LocalStorage.getItem('nflp-suggested-results-week-v1:'+SEASON)")==current
-        if result_weeks[2]!=result_weeks[0]:
-            assert 'No suggested parlays were captured here for Week '+current in results.inner_text()
 
         page.evaluate("""() => {
           window.phase3VerifiedSuggestionAccountId=()=>null;

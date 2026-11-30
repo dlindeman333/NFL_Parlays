@@ -1769,7 +1769,7 @@ function parlayJointScenario(rows){
  }
  return {joint:phase4Clamp(joint,0,1),independent,correlated};
 }
-function searchCombinedParlays(pool,targetLegs=riskParlayLegs,{comparison=false,aboveBreakEvenOnly=riskParlayHideBelowBreakEven}={}){
+function searchCombinedParlays(pool,targetLegs=riskParlayLegs,{comparison=false,aboveBreakEvenOnly=riskParlayHideBelowBreakEven,rankByHit=false}={}){
  const bounds=combinedSearchBounds(riskParlayFrom,riskParlayThrough),low=bounds.lower,high=bounds.upper,eps=1e-10;
  const logLow=Math.log(low),logHigh=Math.log(high),groupMap=new Map();
  for(const pick of pool){
@@ -1786,7 +1786,7 @@ function searchCombinedParlays(pool,targetLegs=riskParlayLegs,{comparison=false,
   const scenario=parlayJointScenario(rows);
   const cautiousPenalty=.02*Math.max(0,rows.length-new Set(rows.map(r=>String(r.gid))).size);
   const gross=scenario.joint*price;
-  const logPrice=Math.log(price),value={rows,price,logPrice,scenario,estimatedNet:gross-1,score:Math.log(Math.max(1e-9,gross))-cautiousPenalty};
+  const logPrice=Math.log(price),value={rows,price,logPrice,scenario,estimatedNet:gross-1,score:Math.log(Math.max(1e-9,rankByHit?scenario.joint:gross))-cautiousPenalty};
   if(!answer.informationalBest||value.score>answer.informationalBest.score+eps||Math.abs(value.score-answer.informationalBest.score)<=eps&&price<answer.informationalBest.price)answer.informationalBest=value;
   if(aboveBreakEvenOnly&&gross<1-1e-10)return;
   if(!answer.best||value.score>answer.best.score+eps||Math.abs(value.score-answer.best.score)<=eps&&price<answer.best.price)answer.best=value;
@@ -1794,7 +1794,7 @@ function searchCombinedParlays(pool,targetLegs=riskParlayLegs,{comparison=false,
   if(!answer.higher||price>answer.higher.price+eps||Math.abs(price-answer.higher.price)<=eps&&value.score>answer.higher.score)answer.higher=value;
  };
  for(const kind of ['best','lower','higher','value'])accept(chooseFilteredParlay(pool,kind,targetLegs));
- if(riskParlayFrom===''&&riskParlayThrough===''&&(!aboveBreakEvenOnly||answer.best))return answer;
+ if(!rankByHit&&riskParlayFrom===''&&riskParlayThrough===''&&(!aboveBreakEvenOnly||answer.best))return answer;
  const count=groups.length,min=Array.from({length:count+1},()=>Array(targetLegs+1).fill(Infinity)),max=Array.from({length:count+1},()=>Array(targetLegs+1).fill(-Infinity));
  min[count][0]=max[count][0]=0;
  for(let i=count-1;i>=0;i--){
@@ -1847,7 +1847,7 @@ function searchCombinedParlays(pool,targetLegs=riskParlayLegs,{comparison=false,
    for(const pick of groups[i]){
     if(++answer.examined>MAX_TRANSITIONS){answer.truncated=true;break outer;}
     const logPrice=state.logPrice+Math.log(pick.decimal);if(logPrice>logHigh+eps)continue;
-    remember({logPrice,score:state.score+Math.log(Math.max(1e-9,pick.probability*pick.decimal)),prev:state,pick},k+1);
+    remember({logPrice,score:state.score+Math.log(Math.max(1e-9,pick.probability*(rankByHit?1:pick.decimal))),prev:state,pick},k+1);
    }
   }
   dp=next.map((map,k)=>{
@@ -5915,7 +5915,7 @@ recovery.onclick=async()=>{recovery.disabled=true;recoveryStatus.textContent='Ve
  resultsSection.innerHTML='<summary><b>Suggested Parlay Results</b></summary>'+
   '<p class="mu">Results for suggestions captured in this browser while signed in. Legs are graded against the original picks when final scores and stats are available.</p>'+
   '<div class="tools"><label for="suggestedParlayWeek">Results week</label> <select id="suggestedParlayWeek" disabled></select> <label for="suggestedParlayCompletion">Completion</label> <select id="suggestedParlayCompletion"><option value="all">All</option><option value="2">Completed</option><option value="1">Partially completed</option></select></div><div class="tools"><label for="suggestedParlayOutcome">Result</label> <select id="suggestedParlayOutcome"><option value="all">All results</option><option value="WON_MODEL">HIT</option><option value="LOST_MODEL">MISS</option></select></div>'+
-  '<p class="mu" id="suggestedParlayTotals" role="status"></p><p id="suggestedParlayDollars"></p><button type="button" class="btn alt" id="runWeeklyOptimizer" disabled>Run Weekly Optimizer</button><div id="weeklyOptimizerResults" role="status"></div><div id="suggestedParlayRows"></div>';
+  '<p class="mu" id="suggestedParlayTotals" role="status"></p><p id="suggestedParlayDollars"></p><button type="button" class="btn alt" id="runWeeklyOptimizer" disabled>Run Weekly Optimizer</button><div id="weeklyOptimizerResults" role="status"></div><button type="button" class="btn alt" id="runFutureComparison" disabled>Compare Upcoming Picks</button><div id="futureComparisonResults" role="status"></div><div id="suggestedParlayRows"></div>';
  panel.prepend(resultsSection);
  const resultsWeek=$('suggestedParlayWeek'),totals=$('suggestedParlayTotals'),rows=$('suggestedParlayRows');
  const resultsWeekKey='nflp-suggested-results-week-v1:'+SEASON;
@@ -5942,10 +5942,13 @@ recovery.onclick=async()=>{recovery.disabled=true;recoveryStatus.textContent='Ve
  const legCounts=p=>p.hits+' HIT · '+p.misses+' MISS'+
   (p.pushes?' · '+p.pushes+' PUSH':'')+(p.pending?' · '+p.pending+' pending':'')+(p.unknown?' · '+p.unknown+' unverified':'');
  const optimizerButton=$('runWeeklyOptimizer'),optimizerResults=$('weeklyOptimizerResults');
+ const futureButton=$('runFutureComparison'),futureResults=$('futureComparisonResults');
  let optimizerRun=0;
  function clearOptimizer(){
   optimizerRun++;
   optimizerResults.replaceChildren();
+  futureResults.replaceChildren();
+  futureButton.disabled=true;
   optimizerButton.disabled=true;
  }
  function optimizerPickKey(leg){
@@ -5988,6 +5991,7 @@ recovery.onclick=async()=>{recovery.disabled=true;recoveryStatus.textContent='Ve
    const td=[...unique.values()].filter(leg=>leg.market==='Anytime touchdown'&&['HIT','MISS'].includes(leg.outcome));
    const tdHits=td.filter(leg=>leg.outcome==='HIT').length;
    const cohorts=[['All captured suggestions',plans],['Two-use cap replay',replayReuseLimit(plans)],
+    ...['Current ranking','Hit-rate-first ranking'].map(label=>[label,plans.filter(p=>p.type==='Upcoming optimizer comparison'&&p.variant===label)]).filter(([,p])=>p.length),
     ...[2,3,4,5,6,7,8].map(n=>[n+' legs',plans.filter(p=>p.legs.length===n)]).filter(([,p])=>p.length)];
    optimizerResults.innerHTML='<h4>Week '+week+' optimizer comparison</h4><p class="mu">'+unique.size+
     ' unique legs · '+tdHits+' / '+td.length+' graded player Anytime TD hits · '+
@@ -5998,6 +6002,44 @@ recovery.onclick=async()=>{recovery.disabled=true;recoveryStatus.textContent='Ve
   }catch(e){if(current())optimizerResults.textContent='Could not run the optimizer. '+e.message;}
   finally{if(current())optimizerButton.disabled=false;}
  }
+ function runFutureComparison(){
+  if(!account())return;
+  if(SEASON!==MODEL_SEASON||Number(resultsWeek.value)!==Number(wk)){
+   futureResults.textContent='Select the upcoming week in both the builder and Results week.';
+   return;
+  }
+  if(riskParlayControlsPending()){
+   futureResults.textContent='Apply the risk-parlay settings before running the comparison.';
+   return;
+  }
+  const earliest=Date.now()+30*60000;
+  const eligibleGames=new Set(games.filter(g=>!g.sc&&Date.parse(g.date)>earliest).map(g=>String(g.id)));
+  const pool=filteredParlayCandidates().filter(p=>eligibleGames.has(String(p.gid)));
+  const baseline=searchCombinedParlays(pool,riskParlayLegs).best;
+  const candidate=searchCombinedParlays(pool,riskParlayLegs,{rankByHit:true}).best;
+  if(!baseline||!candidate){
+   futureResults.textContent='No comparable '+riskParlayLegs+'-leg pair fits the applied settings and the 30-minute pregame cutoff.';
+   return;
+  }
+  const options=[['Current ranking',baseline],['Hit-rate-first ranking',candidate]];
+  const type='Upcoming optimizer comparison';
+  for(const [label,p] of options)capturePlan(type,label,p.rows,{price:p.price,joint:p.scenario.joint,range:riskRange()});
+  let captured=0;
+  try{
+   const history=readHistory();
+   const key=legs=>JSON.stringify(legs.map(optimizerPickKey).sort());
+   for(const [label,p] of options){
+    const frozen=p.rows.map(row=>frozenLeg(row,wk));
+    if(frozen.every(Boolean)&&history.some(s=>s.season===SEASON&&s.week===wk&&s.type===type&&s.variant===label&&s.risk_range===riskRange()&&key(s.legs)===key(frozen)))captured++;
+   }
+  }catch(e){}
+  futureResults.innerHTML='<h4>Week '+wk+' upcoming comparison · '+riskParlayLegs+' legs</h4>'+
+   options.map(([label,p])=>'<p><b>'+label+'</b> · '+(100*p.scenario.joint).toFixed(1)+'% estimated joint hit · '+esc(am(p.price))+
+    ' estimated combined odds</p><ul>'+p.rows.map(r=>'<li>'+esc(r.text)+' · '+esc(r.matchup)+'</li>').join('')+'</ul>').join('')+
+   '<p class="mu">'+(captured===2?'Both options are recorded in this browser for postgame grading.':captured+' of 2 options recorded. Check device-history availability before using this as a comparison.')+'</p>';
+  renderSuggestionResults();
+ }
+ futureButton.addEventListener('click',runFutureComparison);
  optimizerButton.addEventListener('click',runWeeklyOptimizer);
  function clearSuggestionResults(message){
   clearOptimizer();
@@ -6024,6 +6066,7 @@ recovery.onclick=async()=>{recovery.disabled=true;recoveryStatus.textContent='Ve
   resultsWeek.replaceChildren(...weeks.map(w=>new Option('Week '+w+(w===currentWeek?' (current week)':w===previousWeek?' (previous week)':''),w)));
   resultsWeek.value=String(chosen);
   resultsWeek.disabled=false;
+  futureButton.disabled=false;
   optimizerButton.disabled=optimizerResults.textContent.startsWith('Checking whether');
   const progress=p=>p.pending===0?2:p.pending<p.legs.length?1:0;
   const plans=gradeSuggestions(captures.filter(s=>Number(s.week)===chosen))
