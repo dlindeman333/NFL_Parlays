@@ -1969,14 +1969,15 @@ let tdComparisonPlans={};
 function renderAnytimeTDComparison(exposure=new Map()){
  tdComparisonPlans={};
  const pool=filteredParlayCandidates(true),context=filteredParlayContext();
- let html='<section class="card" id="anytimeTdParlayComparison" aria-label="Best 2 through 6 leg anytime touchdown parlays"><h3>Best Anytime TD parlays · 2, 3, 4, 5 &amp; 6 legs</h3><p><b>Whole-parlay odds range: '+esc(riskParlayFrom||'unbounded')+' through '+esc(riskParlayThrough||'unbounded')+'</b> · '+(riskParlayHideBelowBreakEven?'Experimental break-even filter ON':'All qualifying odds results shown')+'</p><p class="mu">Ranked combinations use individual player Anytime TD picks. Defense Anytime TD options are on each upcoming game card and use sportsbook odds you enter. Player TD legs require recent usage and red-zone involvement when those stats are available. Shorter options appear first. Week, matchup, player eligibility, injuries, and Same/Multi-game filters still apply. One player per leg; Multi-game uses one player per game. Ranking uses uncalibrated estimated joint HIT × illustrative/entered combined payout with conservative same-game scenarios. These are not verified sportsbook probabilities, odds or betting value; check actual anytime TD markets and prices.</p>';
+ let html='<section class="card" id="anytimeTdParlayComparison" aria-label="Best 2 through 6 leg anytime touchdown parlays"><h3>Best Anytime TD parlays · 2, 3, 4, 5 &amp; 6 legs</h3><p><b>Whole-parlay odds range: '+esc(riskParlayFrom||'unbounded')+' through '+esc(riskParlayThrough||'unbounded')+'</b> · '+(riskParlayHideBelowBreakEven?'Experimental break-even filter ON':'All qualifying odds results shown')+'</p><p class="mu">Ranked combinations use individual player Anytime TD picks. Defense Anytime TD options are on each upcoming game card and use sportsbook odds you enter. Player TD legs require recent usage and red-zone involvement when those stats are available. Longer options get first access to eligible TD picks. Cards remain in leg-count order. Week, matchup, player eligibility, injuries, and Same/Multi-game filters still apply. One player per leg; Multi-game uses one player per game. Ranking uses uncalibrated estimated joint HIT × illustrative/entered combined payout with conservative same-game scenarios. These are not verified sportsbook probabilities, odds or betting value; check actual anytime TD markets and prices.</p>';
  const groupCount=rows=>new Set(rows.map(row=>mode==='same'?row.gid+'|'+row.mkt:String(row.gid))).size;
  const eligibleGroups=groupCount(pool);
- for(const legCount of [2,3,4,5,6]){
+ const cards={};
+ for(const legCount of [4,5,6,2,3]){
   const result=searchCombinedParlays(pool.filter(row=>underRiskPickLimit(row,exposure)),legCount,{comparison:true});
   if(!result.best&&riskParlayHideBelowBreakEven&&result.informationalBest){
    const example=result.informationalBest,risk=example.scenario||parlayJointScenario(example.rows);
-   html+='<article class="filtered-parlay-card" data-td-comparison="'+legCount+'" data-risk-info-only="true"><h4>'+legCount+' Anytime TD legs · informational only</h4><p class="mu">The strongest searched in-range TD combination did not pass the optional experimental break-even filter. '+(result.truncated?'Search incomplete; another candidate may exist.':'')+' Turn off the filter to see odds-qualifying suggestions.</p><p class="mu">Combined illustrative odds: '+esc(am(example.price))+'</p>'+parlayIllustrativeValueNotice(risk,example.price)+'<ol>'+example.rows.map(r=>'<li>'+esc(r.text)+' · '+esc(r.matchup)+'</li>').join('')+'</ol><p class="mu"><b>Not eligible to add while the filter is enabled.</b></p></article>';continue;
+   cards[legCount]='<article class="filtered-parlay-card" data-td-comparison="'+legCount+'" data-risk-info-only="true"><h4>'+legCount+' Anytime TD legs · informational only</h4><p class="mu">The strongest searched in-range TD combination did not pass the optional experimental break-even filter. '+(result.truncated?'Search incomplete; another candidate may exist.':'')+' Turn off the filter to see odds-qualifying suggestions.</p><p class="mu">Combined illustrative odds: '+esc(am(example.price))+'</p>'+parlayIllustrativeValueNotice(risk,example.price)+'<ol>'+example.rows.map(r=>'<li>'+esc(r.text)+' · '+esc(r.matchup)+'</li>').join('')+'</ol><p class="mu"><b>Not eligible to add while the filter is enabled.</b></p></article>';continue;
   }
   if(!result.best){
    const unit=mode==='same'?'markets':'games';
@@ -1987,17 +1988,17 @@ function renderAnytimeTDComparison(exposure=new Map()){
     :result.truncated?'The bounded search stopped before finding a qualifying option.'
      :riskParlayHideBelowBreakEven?'No searched TD option met the experimental break-even filter and active odds settings.'
       :'No '+legCount+'-leg Anytime TD option fits the active whole-parlay odds range.';
-   html+='<article class="filtered-parlay-card" data-td-comparison="'+legCount+'"><h4>'+legCount+' Anytime TD legs</h4><p class="mu" role="status">'+reason+'</p></article>';continue;
+   cards[legCount]='<article class="filtered-parlay-card" data-td-comparison="'+legCount+'"><h4>'+legCount+' Anytime TD legs</h4><p class="mu" role="status">'+reason+'</p></article>';continue;
   }
   const best=result.best,risk=best.scenario||parlayJointScenario(best.rows);
   if(best.rows.some(r=>r.player?.k!=='td'||r.side!=='o'||r.mkt!=='p'+r.player.i)||!combinedOddsInRange(best.price,riskParlayFrom,riskParlayThrough)||riskParlayHideBelowBreakEven&&risk.joint*best.price<1-1e-10){
-   html+='<article class="filtered-parlay-card" data-td-comparison="'+legCount+'"><h4>'+legCount+' Anytime TD legs</h4><p class="warn">An invalid or out-of-range suggestion was rejected. Refresh the risk settings.</p></article>';continue;
+   cards[legCount]='<article class="filtered-parlay-card" data-td-comparison="'+legCount+'"><h4>'+legCount+' Anytime TD legs</h4><p class="warn">An invalid or out-of-range suggestion was rejected. Refresh the risk settings.</p></article>';continue;
   }
   countRiskPicks(best.rows,exposure);
   tdComparisonPlans[legCount]={context,rows:best.rows,price:best.price};
-  html+='<article class="filtered-parlay-card" data-td-comparison="'+legCount+'" data-combined-decimal="'+best.price+'" style="border:1px solid var(--bd);padding:12px;border-radius:10px;margin:10px 0"><h4>'+legCount+'-leg Anytime TD recommendation · '+esc(am(best.price))+' combined estimated odds</h4><p class="mu">Scenario joint HIT '+(risk.joint*100).toFixed(1)+'% · independent estimate '+(risk.independent*100).toFixed(1)+'%. Uncalibrated comparison estimates only.</p>'+parlayIllustrativeValueNotice(risk,best.price)+'<ol>'+best.rows.map(r=>'<li><b>'+esc(r.text)+'</b> · '+esc(r.matchup)+' · '+esc(String(r.odds))+' '+esc(r.source)+'</li>').join('')+'</ol><button type="button" class="btn alt" onclick="useAnytimeTDComparisonPlan('+legCount+')">Use '+legCount+'-leg Anytime TD option in new draft</button>'+(result.truncated?'<p class="mu">Bounded search: best found, not guaranteed globally optimal.</p>':'')+'</article>';
+  cards[legCount]='<article class="filtered-parlay-card" data-td-comparison="'+legCount+'" data-combined-decimal="'+best.price+'" style="border:1px solid var(--bd);padding:12px;border-radius:10px;margin:10px 0"><h4>'+legCount+'-leg Anytime TD recommendation · '+esc(am(best.price))+' combined estimated odds</h4><p class="mu">Scenario joint HIT '+(risk.joint*100).toFixed(1)+'% · independent estimate '+(risk.independent*100).toFixed(1)+'%. Uncalibrated comparison estimates only.</p>'+parlayIllustrativeValueNotice(risk,best.price)+'<ol>'+best.rows.map(r=>'<li><b>'+esc(r.text)+'</b> · '+esc(r.matchup)+' · '+esc(String(r.odds))+' '+esc(r.source)+'</li>').join('')+'</ol><button type="button" class="btn alt" onclick="useAnytimeTDComparisonPlan('+legCount+')">Use '+legCount+'-leg Anytime TD option in new draft</button>'+(result.truncated?'<p class="mu">Bounded search: best found, not guaranteed globally optimal.</p>':'')+'</article>';
  }
- return html+'</section>';
+ return html+[2,3,4,5,6].map(count=>cards[count]).join('')+'</section>';
 }
 function useAnytimeTDComparisonPlan(legCount){
  const count=Number(legCount),plan=tdComparisonPlans[count];
@@ -2028,7 +2029,8 @@ function renderRiskBasedParlays(){
  if(SEASON!==MODEL_SEASON){target.innerHTML='<div class="card warn">Suggestions require updated season-specific model inputs.</div>';filteredParlayPlans={};riskComparisonPlans={};tdComparisonPlans={};return;}
  if(!Array.isArray(WKS[wk])||!WKS[wk].length){target.innerHTML='<div class="card mu">No verified schedule loaded for Week '+wk+'. Refresh the schedule before requesting parlays.</div>';filteredParlayPlans={};riskComparisonPlans={};tdComparisonPlans={};return;}
  const exposure=new Map();
- target.innerHTML=renderFilteredParlays(exposure)+renderRiskComparisonParlays(exposure)+renderAnytimeTDComparison(exposure);
+ const anytimeTD=renderAnytimeTDComparison(exposure);
+ target.innerHTML=renderFilteredParlays(exposure)+renderRiskComparisonParlays(exposure)+anytimeTD;
  window.phase3CaptureCurrentRiskSuggestions?.();
 }
 function loadFilteredParlay(kind){

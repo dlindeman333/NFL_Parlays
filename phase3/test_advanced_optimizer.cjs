@@ -144,3 +144,22 @@ assert.equal(vm.runInContext(`(() => {
  countRiskPicks([leg],exposure);
  return !underRiskPickLimit({...leg,odds:125},exposure);
 })()`,comparisonCtx),true);
+
+const scarceTd=Array.from({length:6},(_,i)=>({
+ gid:'td'+i,mkt:'p'+i,side:'o',player:{k:'td',i},
+ text:'TD '+i,matchup:'Game '+i,odds:100,source:'model'
+}));
+comparisonCtx.filteredParlayCandidates=()=>scarceTd;
+comparisonCtx.mode='multi';
+comparisonCtx.riskParlayFrom='';
+comparisonCtx.riskParlayThrough='+10000';
+comparisonCtx.riskParlayHideBelowBreakEven=false;
+comparisonCtx.searchCombinedParlays=(pool,count)=>({
+ groupCount:pool.length,best:pool.length>=count?
+  {rows:pool.slice(0,count),price:2**count,scenario:{joint:.2,independent:.18}}:null
+});
+const tdHtml=vm.runInContext('renderAnytimeTDComparison()',comparisonCtx);
+assert(tdHtml.includes('4-leg Anytime TD recommendation'));
+assert(tdHtml.includes('5-leg Anytime TD recommendation'));
+assert(tdHtml.indexOf('data-td-comparison="2"')<tdHtml.indexOf('data-td-comparison="4"'));
+assert.equal(vm.runInContext('tdComparisonPlans[6]',comparisonCtx),undefined,'scarce pools still respect the reuse limit');
