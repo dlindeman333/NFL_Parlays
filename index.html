@@ -1794,7 +1794,7 @@ function searchCombinedParlays(pool,targetLegs=riskParlayLegs,{comparison=false,
   if(!answer.higher||price>answer.higher.price+eps||Math.abs(price-answer.higher.price)<=eps&&value.score>answer.higher.score)answer.higher=value;
  };
  for(const kind of ['best','lower','higher','value'])accept(chooseFilteredParlay(pool,kind,targetLegs));
- if(riskParlayFrom===''&&riskParlayThrough==='')return answer;
+ if(riskParlayFrom===''&&riskParlayThrough===''&&(!aboveBreakEvenOnly||answer.best))return answer;
  const count=groups.length,min=Array.from({length:count+1},()=>Array(targetLegs+1).fill(Infinity)),max=Array.from({length:count+1},()=>Array(targetLegs+1).fill(-Infinity));
  min[count][0]=max[count][0]=0;
  for(let i=count-1;i>=0;i--){
@@ -1970,6 +1970,8 @@ function renderAnytimeTDComparison(exposure=new Map()){
  tdComparisonPlans={};
  const pool=filteredParlayCandidates(true),context=filteredParlayContext();
  let html='<section class="card" id="anytimeTdParlayComparison" aria-label="Best 2 through 6 leg anytime touchdown parlays"><h3>Best Anytime TD parlays · 2, 3, 4, 5 &amp; 6 legs</h3><p><b>Whole-parlay odds range: '+esc(riskParlayFrom||'unbounded')+' through '+esc(riskParlayThrough||'unbounded')+'</b> · '+(riskParlayHideBelowBreakEven?'Experimental break-even filter ON':'All qualifying odds results shown')+'</p><p class="mu">Ranked combinations use individual player Anytime TD picks. Defense Anytime TD options are on each upcoming game card and use sportsbook odds you enter. Player TD legs require recent usage and red-zone involvement when those stats are available. Shorter options appear first. Week, matchup, player eligibility, injuries, and Same/Multi-game filters still apply. One player per leg; Multi-game uses one player per game. Ranking uses uncalibrated estimated joint HIT × illustrative/entered combined payout with conservative same-game scenarios. These are not verified sportsbook probabilities, odds or betting value; check actual anytime TD markets and prices.</p>';
+ const groupCount=rows=>new Set(rows.map(row=>mode==='same'?row.gid+'|'+row.mkt:String(row.gid))).size;
+ const eligibleGroups=groupCount(pool);
  for(const legCount of [2,3,4,5,6]){
   const result=searchCombinedParlays(pool.filter(row=>underRiskPickLimit(row,exposure)),legCount,{comparison:true});
   if(!result.best&&riskParlayHideBelowBreakEven&&result.informationalBest){
@@ -1977,8 +1979,15 @@ function renderAnytimeTDComparison(exposure=new Map()){
    html+='<article class="filtered-parlay-card" data-td-comparison="'+legCount+'" data-risk-info-only="true"><h4>'+legCount+' Anytime TD legs · informational only</h4><p class="mu">The strongest searched in-range TD combination did not pass the optional experimental break-even filter. '+(result.truncated?'Search incomplete; another candidate may exist.':'')+' Turn off the filter to see odds-qualifying suggestions.</p><p class="mu">Combined illustrative odds: '+esc(am(example.price))+'</p>'+parlayIllustrativeValueNotice(risk,example.price)+'<ol>'+example.rows.map(r=>'<li>'+esc(r.text)+' · '+esc(r.matchup)+'</li>').join('')+'</ol><p class="mu"><b>Not eligible to add while the filter is enabled.</b></p></article>';continue;
   }
   if(!result.best){
-   const reason=result.groupCount<legCount?'Only '+result.groupCount+' compatible player Anytime TD '+(mode==='same'?'markets':'games')+' available; '+legCount+' distinct legs are required.':result.truncated?'The bounded search stopped without finding a complete option; another may exist.':riskParlayHideBelowBreakEven?'No searched TD option met both the selected odds range and the experimental break-even filter.':'No '+legCount+'-leg Anytime TD option found within the selected whole-parlay odds range. TD parlay prices often exceed general parlay ranges.';
-   html+='<article class="filtered-parlay-card" data-td-comparison="'+legCount+'"><h4>'+legCount+' Anytime TD legs</h4><p class="mu" role="status">'+reason+' Review the week, matchup, or odds settings.</p></article>';continue;
+   const unit=mode==='same'?'markets':'games';
+   const reason=result.groupCount<legCount
+    ?eligibleGroups>=legCount
+     ?'The two-suggestion reuse limit leaves only '+result.groupCount+' of '+eligibleGroups+' eligible '+unit+' for this option.'
+     :'Only '+eligibleGroups+' player Anytime TD '+unit+' meet the active game and eligibility filters. '+legCount+' are required.'
+    :result.truncated?'The bounded search stopped before finding a qualifying option.'
+     :riskParlayHideBelowBreakEven?'No searched TD option met the experimental break-even filter and active odds settings.'
+      :'No '+legCount+'-leg Anytime TD option fits the active whole-parlay odds range.';
+   html+='<article class="filtered-parlay-card" data-td-comparison="'+legCount+'"><h4>'+legCount+' Anytime TD legs</h4><p class="mu" role="status">'+reason+'</p></article>';continue;
   }
   const best=result.best,risk=best.scenario||parlayJointScenario(best.rows);
   if(best.rows.some(r=>r.player?.k!=='td'||r.side!=='o'||r.mkt!=='p'+r.player.i)||!combinedOddsInRange(best.price,riskParlayFrom,riskParlayThrough)||riskParlayHideBelowBreakEven&&risk.joint*best.price<1-1e-10){
