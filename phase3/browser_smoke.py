@@ -238,7 +238,7 @@ with sync_playwright() as p:
         assert page.locator('#ln').inner_text()==before,'exploration must not change the active slip'
         assert page.locator('#filteredParlaySuggestions h3').inner_text().startswith('Best 4-leg')
         assert page.locator('#riskParlayComparison').count()==1
-        for leg_count in (3,4,5,6):
+        for leg_count in (2,3,4,5,6):
             assert page.locator(f'[data-risk-comparison="{leg_count}"]').count()==1
         assert 'Active whole-parlay odds range: 500 through 2000' in page.locator('#riskParlayComparison').inner_text()
         assert not page.locator('#riskParlayHideBelowBreakEven').is_checked()

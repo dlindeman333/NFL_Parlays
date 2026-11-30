@@ -87,7 +87,7 @@ vm.runInContext(snippet('let riskComparisonPlans={};','function renderRiskBasedP
 const compareHtml=vm.runInContext('renderRiskComparisonParlays()',comparisonCtx);
 assert.equal(vm.runInContext('riskParlayLegs',comparisonCtx),2);
 assert(compareHtml.includes('Show all qualifying odds results'),'the optional break-even filter defaults to off');
-for(const count of [3,4,5,6]){
+for(const count of [2,3,4,5,6]){
  assert(compareHtml.includes('data-risk-comparison="'+count+'"'));
  assert.equal(vm.runInContext('riskComparisonPlans['+count+'].rows.length',comparisonCtx),count);
 }
@@ -116,10 +116,31 @@ comparisonCtx.searchCombinedParlays=(pool,count)=>({best:null,groupCount:12,trun
  informationalBest:{rows:Array.from({length:count},(_,i)=>({text:'Under '+i,matchup:'BUF @ MIA',odds:-110,decimal:1.5,gid:'g'+i,probability:.3})),
  price:Math.pow(1.5,count),scenario:{joint:.02,independent:.02}}});
 const infoHtml=vm.runInContext('renderRiskComparisonParlays()',comparisonCtx);
-for(const count of [3,4,5,6])assert(infoHtml.includes('data-risk-comparison="'+count+'" data-risk-info-only="true"'),
+for(const count of [2,3,4,5,6])assert(infoHtml.includes('data-risk-comparison="'+count+'" data-risk-info-only="true"'),
  count+'-leg explanatory result must be informational only');
 assert(!infoHtml.includes('Use 3-leg option in new draft'));
 assert.equal(vm.runInContext('riskComparisonPlans[4]',comparisonCtx),undefined);
-assert(html.includes('renderFilteredParlays()+renderRiskComparisonParlays()'),
+assert(html.includes('renderFilteredParlays(exposure)+renderRiskComparisonParlays(exposure)'),
  'best 3-6 leg suggestions must be below the chosen-leg recommendations');
 console.log('Advanced parlay scenarios, defensive data guards, manual bet value, and under-side contracts passed (synthetic, read-only).');
+
+const roleCtx={phase4PlayerHistory:()=>[]};
+vm.createContext(roleCtx);
+vm.runInContext(snippet('function parlayTdRoleEligible(','function filteredParlayCandidates('),roleCtx);
+const role=vm.runInContext('parlayTdRoleEligible',roleCtx);
+const history=(volumes,redZone)=>volumes.map((n,i)=>({team:'BUF',rushing_attempts:n,targets:0,
+ red_zone_targets:redZone?.[i],red_zone_rush_attempts:redZone?0:undefined}));
+for(const [volumes,redZone,eligible] of [
+ [[4,5,3],[1,0,1],true],[[4,5,3],[1,0,0],false],
+ [[7,6,3],null,true],[[4,5,3],null,false],[[1,7,7],[0,1,1],false]
+]){
+ roleCtx.phase4PlayerHistory=()=>history(volumes,redZone);
+ assert.equal(role({tm:'BUF'}),eligible);
+}
+assert.equal(vm.runInContext(`(() => {
+ const exposure=new Map(), leg={gid:'g1',mkt:'p1',side:'o'};
+ countRiskPicks([leg,leg],exposure);
+ if(!underRiskPickLimit(leg,exposure))return false;
+ countRiskPicks([leg],exposure);
+ return !underRiskPickLimit({...leg,odds:125},exposure);
+})()`,comparisonCtx),true);
