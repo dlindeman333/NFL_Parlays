@@ -438,9 +438,17 @@ with sync_playwright() as p:
         assert '$10.00 hypothetical stakes on 1 settled · +$20.00 estimated net' in results.inner_text()
         assert results.locator('[data-result-id] summary strong').inner_text()=='HIT'
         assert 'Earlier fixture' in results.inner_text() and 'Previous fixture' not in results.inner_text()
+        page.evaluate("window.phase3CompletedPredictionWeeks=async (_season,weeks)=>weeks")
+        results.locator('#runWeeklyOptimizer').evaluate('(button) => button.click()')
+        report=results.locator('#weeklyOptimizerResults')
+        report.locator('h4').wait_for(state='attached')
+        assert 'Two-use cap replay' in report.inner_text()
+        assert '+$20.00' in report.inner_text()
+
         current=str(result_weeks[2])
         assert '(current week)' in selector.locator(f'option[value="{current}"]').inner_text()
         selector.select_option(current,force=True)
+        assert not report.inner_text().strip()
         page.evaluate("""() => {
           window.phase3RenderSuggestedParlayResults();
           document.dispatchEvent(new Event('phase3-account-verified'));

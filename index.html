@@ -5915,7 +5915,7 @@ recovery.onclick=async()=>{recovery.disabled=true;recoveryStatus.textContent='Ve
  resultsSection.innerHTML='<summary><b>Suggested Parlay Results</b></summary>'+
   '<p class="mu">Results for suggestions captured in this browser while signed in. Legs are graded against the original picks when final scores and stats are available.</p>'+
   '<div class="tools"><label for="suggestedParlayWeek">Results week</label> <select id="suggestedParlayWeek" disabled></select> <label for="suggestedParlayCompletion">Completion</label> <select id="suggestedParlayCompletion"><option value="all">All</option><option value="2">Completed</option><option value="1">Partially completed</option></select></div><div class="tools"><label for="suggestedParlayOutcome">Result</label> <select id="suggestedParlayOutcome"><option value="all">All results</option><option value="WON_MODEL">HIT</option><option value="LOST_MODEL">MISS</option></select></div>'+
-  '<p class="mu" id="suggestedParlayTotals" role="status"></p><p id="suggestedParlayDollars"></p><div id="suggestedParlayRows"></div>';
+  '<p class="mu" id="suggestedParlayTotals" role="status"></p><p id="suggestedParlayDollars"></p><button type="button" class="btn alt" id="runWeeklyOptimizer" disabled>Run Weekly Optimizer</button><div id="weeklyOptimizerResults" role="status"></div><div id="suggestedParlayRows"></div>';
  panel.prepend(resultsSection);
  const resultsWeek=$('suggestedParlayWeek'),totals=$('suggestedParlayTotals'),rows=$('suggestedParlayRows');
  const resultsWeekKey='nflp-suggested-results-week-v1:'+SEASON;
@@ -5941,7 +5941,66 @@ recovery.onclick=async()=>{recovery.disabled=true;recoveryStatus.textContent='Ve
  const signedMoney=n=>(n>0?'+':'')+money(n);
  const legCounts=p=>p.hits+' HIT · '+p.misses+' MISS'+
   (p.pushes?' · '+p.pushes+' PUSH':'')+(p.pending?' · '+p.pending+' pending':'')+(p.unknown?' · '+p.unknown+' unverified':'');
+ const optimizerButton=$('runWeeklyOptimizer'),optimizerResults=$('weeklyOptimizerResults');
+ let optimizerRun=0;
+ function clearOptimizer(){
+  optimizerRun++;
+  optimizerResults.replaceChildren();
+  optimizerButton.disabled=true;
+ }
+ function optimizerPickKey(leg){
+  return JSON.stringify([leg.matchup,leg.player_or_team,leg.market,leg.side,leg.market==='Anytime touchdown'?null:leg.line]);
+ }
+ function replayReuseLimit(plans){
+  const uses=new Map();
+  return [...plans].sort((a,b)=>Date.parse(a.captured_at_utc)-Date.parse(b.captured_at_utc)||
+   String(a.signature).localeCompare(String(b.signature))).filter(p=>{
+    const keys=new Set(p.legs.map(optimizerPickKey));
+    if([...keys].some(key=>(uses.get(key)||0)>=2))return false;
+    for(const key of keys)uses.set(key,(uses.get(key)||0)+1);
+    return true;
+   });
+ }
+ function optimizerSummary(plans){
+  const won=plans.filter(p=>p.outcome==='WON_MODEL').length;
+  const lost=plans.filter(p=>p.outcome==='LOST_MODEL').length;
+  const net=plans.map(suggestedParlayNet).filter(value=>value!==null);
+  return '<td>'+plans.length+'</td><td>'+won+' / '+(won+lost)+(won+lost?' ('+(100*won/(won+lost)).toFixed(1)+'%)':'')+
+   '</td><td>'+net.length+'</td><td>'+(net.length?signedMoney(net.reduce((sum,value)=>sum+value,0)/net.length):'—')+'</td>';
+ }
+ async function runWeeklyOptimizer(){
+  const owner=account(),week=Number(resultsWeek.value);
+  if(!owner||!week)return;
+  const run=++optimizerRun;
+  const current=()=>run===optimizerRun&&account()===owner&&Number(resultsWeek.value)===week;
+  optimizerButton.disabled=true;
+  optimizerResults.textContent='Checking whether Week '+week+' is complete…';
+  try{
+   if(week>18){optimizerResults.textContent='Choose a completed regular-season week.';return;}
+   const captured=readHistory().filter(s=>Number(s.season)===SEASON&&Number(s.week)===week&&isPregameSuggestion(s));
+   if(!captured.length){optimizerResults.textContent='No original suggested parlays were captured in this browser for Week '+week+'.';return;}
+   const completed=await window.phase3CompletedPredictionWeeks(SEASON,new Set([week]));
+   if(!current())return;
+   if(!completed.has(week)){optimizerResults.textContent='Week '+week+' is still in progress or its final schedule could not be confirmed.';return;}
+   const plans=gradeSuggestions(captured);
+   const unique=new Map();
+   for(const p of plans)for(const leg of p.legs)unique.set(optimizerPickKey(leg),leg);
+   const td=[...unique.values()].filter(leg=>leg.market==='Anytime touchdown'&&['HIT','MISS'].includes(leg.outcome));
+   const tdHits=td.filter(leg=>leg.outcome==='HIT').length;
+   const cohorts=[['All captured suggestions',plans],['Two-use cap replay',replayReuseLimit(plans)],
+    ...[2,3,4,5,6,7,8].map(n=>[n+' legs',plans.filter(p=>p.legs.length===n)]).filter(([,p])=>p.length)];
+   optimizerResults.innerHTML='<h4>Week '+week+' optimizer comparison</h4><p class="mu">'+unique.size+
+    ' unique legs · '+tdHits+' / '+td.length+' graded player Anytime TD hits · '+
+    [...unique.values()].filter(leg=>['PENDING','UNVERIFIED'].includes(leg.outcome)).length+' legs awaiting verification.</p>'+
+    '<div class="pred-table-scroll"><table class="performance-table"><thead><tr><th scope="col">Group</th><th scope="col">Suggestions</th><th scope="col">Wins / decided</th><th scope="col">Dollar results</th><th scope="col">Net per $10</th></tr></thead><tbody>'+
+    cohorts.map(([label,p])=>'<tr><th scope="row">'+label+'</th>'+optimizerSummary(p)+'</tr>').join('')+'</tbody></table></div>'+
+    '<p class="mu">The replay keeps original suggestions in capture order and limits each leg to two uses across the week. It creates no replacement picks. Net uses archived odds for completed parlays with calculable outcomes. Compare several completed weeks before changing selection rules.</p>';
+  }catch(e){if(current())optimizerResults.textContent='Could not run the optimizer. '+e.message;}
+  finally{if(current())optimizerButton.disabled=false;}
+ }
+ optimizerButton.addEventListener('click',runWeeklyOptimizer);
  function clearSuggestionResults(message){
+  clearOptimizer();
   resultsWeek.replaceChildren();
   resultsWeek.disabled=true;
   rows.replaceChildren();
@@ -5965,6 +6024,7 @@ recovery.onclick=async()=>{recovery.disabled=true;recoveryStatus.textContent='Ve
   resultsWeek.replaceChildren(...weeks.map(w=>new Option('Week '+w+(w===currentWeek?' (current week)':w===previousWeek?' (previous week)':''),w)));
   resultsWeek.value=String(chosen);
   resultsWeek.disabled=false;
+  optimizerButton.disabled=optimizerResults.textContent.startsWith('Checking whether');
   const progress=p=>p.pending===0?2:p.pending<p.legs.length?1:0;
   const plans=gradeSuggestions(captures.filter(s=>Number(s.week)===chosen))
    .sort((a,b)=>progress(b)-progress(a)||Date.parse(b.captured_at_utc)-Date.parse(a.captured_at_utc));
@@ -6014,6 +6074,7 @@ recovery.onclick=async()=>{recovery.disabled=true;recoveryStatus.textContent='Ve
  outcome.addEventListener('change',renderSuggestionResults);
  window.phase3RenderSuggestedParlayResults=renderSuggestionResults;
  resultsWeek.addEventListener('change',()=>{
+  clearOptimizer();
   selectedResultsWeek=Number(resultsWeek.value);
   try{phase3LocalStorage.setItem(resultsWeekKey,String(selectedResultsWeek));}catch(e){}
   renderSuggestionResults();
@@ -6362,6 +6423,7 @@ recovery.onclick=async()=>{recovery.disabled=true;recoveryStatus.textContent='Ve
   }
   return done;
  }
+ window.phase3CompletedPredictionWeeks=completedWeeks;
  // The performance panel has already reconciled final scores with completed
  // player-week statistics. Reuse its verified game set when available, so the
  // CSV agrees with the retrospective cards shown to the user.
