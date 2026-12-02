@@ -53,6 +53,8 @@ assert(Math.abs(ev(.5,-110)-(-.04545454545454547))<1e-10);
 vm.runInContext(snippet('function advancedSelectionHit(','function advCard('),evCtx);
 vm.runInContext(snippet('function advancedPickSide(','function advancedPickOdds('),evCtx);
 const rank=vm.runInContext('rankAdvancedSelections',evCtx);
+evCtx.parlayTdRoleEligible=()=>true;
+vm.runInContext(snippet('function anytimeTdRankingWeight(','function chooseFilteredParlay('),evCtx);
 const suggest=vm.runInContext('advancedSuggestedLegs',evCtx);
 const unpriced={p:{k:'rec'},g:{id:'a'},prob:.9,line:50.5,score:9};
 const under={p:{k:'rec'},g:{id:'a'},prob:.3,line:50.5,manual:{side:'u'},odds:-180,score:9};
@@ -65,6 +67,9 @@ assert.equal(priced[0],touchdown,'payout affects value ranking independently of 
 assert.equal(priced[1],under,'manual Under value uses the complement of Over probability');
 assert.equal(suggest([unpriced,under,touchdown]).length,2,'suggested legs use one displayed selection per game');
 assert.equal(suggest([unpriced,under,touchdown])[0],unpriced);
+const closeTd={...touchdown,g:unpriced.g,prob:.85};
+assert.equal(suggest([unpriced,closeTd])[0],closeTd,'eligible Anytime TD breaks a close ranking');
+assert.equal(closeTd.prob,.85,'the ranking preference does not modify model probability');
 assert(html.includes("manual.side==='u'"),'manual sportsbook selection retains under side');
 assert(html.includes('id="advSide"'),'line editor labels the sportsbook side');
 assert(html.includes('Selected line:')&&html.includes('Selection HIT probability vs. bet value'));
@@ -163,3 +168,12 @@ assert(tdHtml.includes('4-leg Anytime TD recommendation'));
 assert(tdHtml.includes('5-leg Anytime TD recommendation'));
 assert(tdHtml.indexOf('data-td-comparison="2"')<tdHtml.indexOf('data-td-comparison="4"'));
 assert.equal(vm.runInContext('tdComparisonPlans[6]',comparisonCtx),undefined,'scarce pools still respect the reuse limit');
+
+vm.runInContext(snippet('function anytimeTdRankingWeight(','function parlayRiskLoadings('),comparisonCtx);
+comparisonCtx.mode='multi';
+comparisonCtx.closeMarkets=[
+ {gid:'game',key:'yards',player:{k:'rec'},probability:.52,decimal:2},
+ {gid:'game',key:'td',player:{k:'td'},probability:.5,decimal:2}
+];
+assert.equal(vm.runInContext("chooseFilteredParlay(closeMarkets,'value',1,true)[0].key",comparisonCtx),'td');
+assert.equal(vm.runInContext("chooseFilteredParlay(closeMarkets,'value',1,false)[0].key",comparisonCtx),'yards');

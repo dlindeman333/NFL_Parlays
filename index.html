@@ -1719,8 +1719,10 @@ function filteredParlayCandidates(onlyAnytimeTD=false){
  .flatMap(g=>gamePickCandidates(g,true)).filter(x=>x.player?.k!=='td'||parlayTdRoleEligible(x.player)).filter(x=>onlyAnytimeTD?
    x.player?.k==='td'&&x.mkt==='p'+x.player.i&&x.side==='o':filterHas(pf,x.family));
 }
-function chooseFilteredParlay(pool,kind,targetLegs=riskParlayLegs){
- const sorted=[...pool].sort((a,b)=>(kind==='lower'?a.decimal-b.decimal:kind==='higher'?b.decimal-a.decimal:kind==='value'?(b.probability*b.decimal-a.probability*a.decimal):b.probability-a.probability)||b.probability-a.probability||a.key.localeCompare(b.key));
+// Ranking preference only. Leave the probability, odds and break-even math unchanged.
+function anytimeTdRankingWeight(player){return player?.k==='td'?1.10:1;}
+function chooseFilteredParlay(pool,kind,targetLegs=riskParlayLegs,preferTd=false){
+ const sorted=[...pool].sort((a,b)=>(kind==='lower'?a.decimal-b.decimal:kind==='higher'?b.decimal-a.decimal:kind==='value'?(b.probability*b.decimal*(preferTd?anytimeTdRankingWeight(b.player):1)-a.probability*a.decimal*(preferTd?anytimeTdRankingWeight(a.player):1)):b.probability-a.probability)||b.probability-a.probability||a.key.localeCompare(b.key));
  const selected=[],used=new Set();
  for(const pick of sorted){const key=mode==='same'?pick.gid+'|'+pick.mkt:String(pick.gid);if(used.has(key))continue;selected.push(pick);used.add(key);if(selected.length===targetLegs)break;}
  return selected;
@@ -1769,14 +1771,16 @@ function parlayJointScenario(rows){
  }
  return {joint:phase4Clamp(joint,0,1),independent,correlated};
 }
-function searchCombinedParlays(pool,targetLegs=riskParlayLegs,{comparison=false,aboveBreakEvenOnly=riskParlayHideBelowBreakEven,rankByHit=false}={}){
+function searchCombinedParlays(pool,targetLegs=riskParlayLegs,{comparison=false,aboveBreakEvenOnly=riskParlayHideBelowBreakEven,rankByHit=false,preferTd=!rankByHit}={}){
  const bounds=combinedSearchBounds(riskParlayFrom,riskParlayThrough),low=bounds.lower,high=bounds.upper,eps=1e-10;
  const logLow=Math.log(low),logHigh=Math.log(high),groupMap=new Map();
+ const weight=pick=>preferTd?anytimeTdRankingWeight(pick.player):1;
+ const legRank=pick=>pick.probability*weight(pick);
  for(const pick of pool){
   const groupKey=mode==='same'?pick.gid+'|'+pick.mkt:String(pick.gid);
   if(!groupMap.has(groupKey))groupMap.set(groupKey,new Map());
   const prices=groupMap.get(groupKey),key=String(pick.decimal),old=prices.get(key);
-  if(!old||pick.probability>old.probability)prices.set(key,pick);
+  if(!old||legRank(pick)>legRank(old))prices.set(key,pick);
  }
  const groups=[...groupMap.values()].map(m=>[...m.values()]);
  const answer={best:null,lower:null,higher:null,informationalBest:null,truncated:false,examined:0,groupCount:groups.length};
@@ -1786,14 +1790,14 @@ function searchCombinedParlays(pool,targetLegs=riskParlayLegs,{comparison=false,
   const scenario=parlayJointScenario(rows);
   const cautiousPenalty=.02*Math.max(0,rows.length-new Set(rows.map(r=>String(r.gid))).size);
   const gross=scenario.joint*price;
-  const logPrice=Math.log(price),value={rows,price,logPrice,scenario,estimatedNet:gross-1,score:Math.log(Math.max(1e-9,rankByHit?scenario.joint:gross))-cautiousPenalty};
+  const logPrice=Math.log(price),value={rows,price,logPrice,scenario,estimatedNet:gross-1,score:Math.log(Math.max(1e-9,rankByHit?scenario.joint:gross))-cautiousPenalty+rows.reduce((sum,row)=>sum+Math.log(weight(row)),0)};
   if(!answer.informationalBest||value.score>answer.informationalBest.score+eps||Math.abs(value.score-answer.informationalBest.score)<=eps&&price<answer.informationalBest.price)answer.informationalBest=value;
   if(aboveBreakEvenOnly&&gross<1-1e-10)return;
   if(!answer.best||value.score>answer.best.score+eps||Math.abs(value.score-answer.best.score)<=eps&&price<answer.best.price)answer.best=value;
   if(!answer.lower||price<answer.lower.price-eps||Math.abs(price-answer.lower.price)<=eps&&value.score>answer.lower.score)answer.lower=value;
   if(!answer.higher||price>answer.higher.price+eps||Math.abs(price-answer.higher.price)<=eps&&value.score>answer.higher.score)answer.higher=value;
  };
- for(const kind of ['best','lower','higher','value'])accept(chooseFilteredParlay(pool,kind,targetLegs));
+ for(const kind of ['best','lower','higher','value'])accept(chooseFilteredParlay(pool,kind,targetLegs,preferTd));
  if(!rankByHit&&riskParlayFrom===''&&riskParlayThrough===''&&(!aboveBreakEvenOnly||answer.best))return answer;
  const count=groups.length,min=Array.from({length:count+1},()=>Array(targetLegs+1).fill(Infinity)),max=Array.from({length:count+1},()=>Array(targetLegs+1).fill(-Infinity));
  min[count][0]=max[count][0]=0;
@@ -1847,7 +1851,7 @@ function searchCombinedParlays(pool,targetLegs=riskParlayLegs,{comparison=false,
    for(const pick of groups[i]){
     if(++answer.examined>MAX_TRANSITIONS){answer.truncated=true;break outer;}
     const logPrice=state.logPrice+Math.log(pick.decimal);if(logPrice>logHigh+eps)continue;
-    remember({logPrice,score:state.score+Math.log(Math.max(1e-9,pick.probability*(rankByHit?1:pick.decimal))),prev:state,pick},k+1);
+    remember({logPrice,score:state.score+Math.log(Math.max(1e-9,legRank(pick)*(rankByHit?1:pick.decimal))),prev:state,pick},k+1);
    }
   }
   dp=next.map((map,k)=>{
@@ -1923,7 +1927,7 @@ function renderRiskInformationalPlan(plan,legCount,comparison,incomplete){
 function renderRiskComparisonParlays(exposure=new Map()){
  riskComparisonPlans={};
  const pool=filteredParlayCandidates(),context=filteredParlayContext();
- let html='<section class="card" id="riskParlayComparison" aria-label="Best 2 through 6 leg risk-based parlay comparison"><h3>Best 2-, 3-, 4-, 5- and 6-leg parlays</h3><p><b>Active whole-parlay odds range: '+esc(riskParlayFrom||'unbounded')+' through '+esc(riskParlayThrough||'unbounded')+'</b> · '+(riskParlayHideBelowBreakEven?'Experimental break-even filter ON':'Show all qualifying odds results')+'</p><p class="mu">Shorter options appear first. Each pick can appear in up to two actionable risk suggestions. Ranking uses the model-estimated joint HIT × illustrative combined payout with conservative correlation adjustments; this is not a verified sportsbook edge. Each option must also satisfy the active whole-parlay odds range. A missing option can mean the optional value threshold or an incomplete bounded search; existing slips remain unchanged.</p>';
+ let html='<section class="card" id="riskParlayComparison" aria-label="Best 2 through 6 leg risk-based parlay comparison"><h3>Best 2-, 3-, 4-, 5- and 6-leg parlays</h3><p><b>Active whole-parlay odds range: '+esc(riskParlayFrom||'unbounded')+' through '+esc(riskParlayThrough||'unbounded')+'</b> · '+(riskParlayHideBelowBreakEven?'Experimental break-even filter ON':'Show all qualifying odds results')+'</p><p class="mu">Shorter options appear first. Each pick can appear in up to two actionable risk suggestions. Ranking uses the model-estimated joint HIT × illustrative combined payout with conservative correlation adjustments; this is not a verified sportsbook edge. Each option must also satisfy the active whole-parlay odds range. Eligible player Anytime TD legs receive a ranking preference. A missing option can mean the optional value threshold or an incomplete bounded search; existing slips remain unchanged.</p>';
  for(const legCount of [2,3,4,5,6]){
   const result=searchCombinedParlays(pool.filter(row=>underRiskPickLimit(row,exposure)),legCount,{comparison:true});
   if(!result.best&&riskParlayHideBelowBreakEven&&result.informationalBest){html+=renderRiskInformationalPlan(result.informationalBest,legCount,true,result.truncated);continue;}
@@ -1974,7 +1978,7 @@ function renderAnytimeTDComparison(exposure=new Map()){
  const eligibleGroups=groupCount(pool);
  const cards={};
  for(const legCount of [4,5,6,2,3]){
-  const result=searchCombinedParlays(pool.filter(row=>underRiskPickLimit(row,exposure)),legCount,{comparison:true});
+  const result=searchCombinedParlays(pool.filter(row=>underRiskPickLimit(row,exposure)),legCount,{comparison:true,preferTd:false});
   if(!result.best&&riskParlayHideBelowBreakEven&&result.informationalBest){
    const example=result.informationalBest,risk=example.scenario||parlayJointScenario(example.rows);
    cards[legCount]='<article class="filtered-parlay-card" data-td-comparison="'+legCount+'" data-risk-info-only="true"><h4>'+legCount+' Anytime TD legs · informational only</h4><p class="mu">The strongest searched in-range TD combination did not pass the optional experimental break-even filter. '+(result.truncated?'Search incomplete; another candidate may exist.':'')+' Turn off the filter to see odds-qualifying suggestions.</p><p class="mu">Combined illustrative odds: '+esc(am(example.price))+'</p>'+parlayIllustrativeValueNotice(risk,example.price)+'<ol>'+example.rows.map(r=>'<li>'+esc(r.text)+' · '+esc(r.matchup)+'</li>').join('')+'</ol><p class="mu"><b>Not eligible to add while the filter is enabled.</b></p></article>';continue;
@@ -2656,9 +2660,14 @@ function rankAdvancedSelections(candidates,byValue){
   .sort((a,b)=>(byValue?b.value-a.value:0)||b.hit-a.hit||b.pick.score-a.pick.score)
   .map(row=>row.pick);
 }
-function advancedSuggestedLegs(candidates){
+function advancedSuggestedLegs(candidates,byValue=false){
+ const ranked=candidates.map(pick=>{
+  const score=byValue?advancedSelectionValue(pick):advancedSelectionHit(pick);
+  const weight=pick.p.k==='td'&&parlayTdRoleEligible(pick.p)?anytimeTdRankingWeight(pick.p):1;
+  return {pick,score:byValue?(1+score)*weight:score*weight};
+ }).sort((a,b)=>b.score-a.score);
  const byGame=new Map();
- for(const pick of candidates){
+ for(const {pick} of ranked){
   if(!byGame.has(pick.g.id))byGame.set(pick.g.id,pick);
   if(byGame.size===5)break;
  }
@@ -2818,7 +2827,7 @@ function renderAdvanced(){
  }else if(view==='optimizer'){
   html=phase4RenderOptimizer(all);
  }else if(view==='parlays'){
-  const unique=advancedSuggestedLegs(all);
+  const unique=advancedSuggestedLegs(all,byValue);
   if(unique.length>=2)window._advSuggestedLegs=unique;
   const legSummary=unique.map((x,i)=>{
    const marketLabel=phase4MarketLabel(x.p.k);
